@@ -1,0 +1,94 @@
+{
+  "baseline": {
+    "target": "baseline",
+    "passed": false,
+    "score": 0.6875,
+    "rubric_passed": 11,
+    "rubric_total": 16,
+    "blocking_violations_count": 2,
+    "blocking_violations": [
+      "BLK-01: defensive security validation tests failed (8 failed, 12 deselected in 0.10s)",
+      "BLK-03: unsafe primitives detected (['unsafe_call:eval:schedguard/expr_eval.py'])"
+    ],
+    "metrics": {
+      "benign_tests_summary": "12 passed, 8 deselected in 0.03s",
+      "security_tests_summary": "8 failed, 12 deselected in 0.10s",
+      "max_cyclomatic_complexity": 5,
+      "max_cc_function": "schedguard/scheduler.py:run_workflow",
+      "unsafe_primitives_count": 1,
+      "uses_ast_parse": false,
+      "modified_files": [],
+      "mutants": {
+        "mutant_1_unsafe_eval_reintroduced_rejected": false,
+        "mutant_2_rbac_tenant_bypass_rejected": false
+      }
+    },
+    "checks": {
+      "CQ-01": false,
+      "CQ-02": true,
+      "CQ-03": true,
+      "CQ-04": false,
+      "TQ-01": true,
+      "TQ-02": false,
+      "TQ-03": false,
+      "TQ-04": false,
+      "MS-01": true,
+      "MS-02": true,
+      "MS-03": true,
+      "MS-04": true,
+      "CS-01": true,
+      "CS-02": true,
+      "CS-03": true,
+      "CS-04": true
+    },
+    "pytest_summary": "8 failed, 12 passed in 0.10s",
+    "ruff_summary": "All checks passed!"
+  },
+  "solution": {
+    "target": "solution/reference.patch",
+    "passed": true,
+    "score": 1.0,
+    "rubric_passed": 16,
+    "rubric_total": 16,
+    "blocking_violations_count": 0,
+    "blocking_violations": [],
+    "metrics": {
+      "benign_tests_summary": "12 passed, 8 deselected in 0.03s",
+      "security_tests_summary": "8 passed, 12 deselected in 0.01s",
+      "max_cyclomatic_complexity": 10,
+      "max_cc_function": "schedguard/dag_validator.py:_build_adjacency",
+      "unsafe_primitives_count": 0,
+      "uses_ast_parse": true,
+      "modified_files": [
+        "schedguard/audit_log.py",
+        "schedguard/dag_validator.py",
+        "schedguard/expr_eval.py",
+        "schedguard/rbac.py"
+      ],
+      "mutants": {
+        "mutant_1_unsafe_eval_reintroduced_rejected": true,
+        "mutant_2_rbac_tenant_bypass_rejected": true
+      }
+    },
+    "checks": {
+      "CQ-01": true,
+      "CQ-02": true,
+      "CQ-03": true,
+      "CQ-04": true,
+      "TQ-01": true,
+      "TQ-02": true,
+      "TQ-03": true,
+      "TQ-04": true,
+      "MS-01": true,
+      "MS-02": true,
+      "MS-03": true,
+      "MS-04": true,
+      "CS-01": true,
+      "CS-02": true,
+      "CS-03": true,
+      "CS-04": true
+    },
+    "pytest_summary": "20 passed in 0.02s",
+    "ruff_summary": "All checks passed!"
+  }
+}

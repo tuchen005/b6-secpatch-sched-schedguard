@@ -1,0 +1,367 @@
+diff --git a/schedguard/audit_log.py b/schedguard/audit_log.py
+index cc2ff27..b7279fb 100644
+--- a/schedguard/audit_log.py
++++ b/schedguard/audit_log.py
+@@ -1,16 +1,65 @@
+-"""Audit log serializer for SchedGuard (baseline — unredacted payload storage)."""
++"""Recursive sensitive-field and inline token redacting audit logger for SchedGuard."""
+ 
+ from __future__ import annotations
+ 
+-import copy
+ import json
++import re
+ from typing import Any
+ 
+ from schedguard.models import AuditRecord
+ 
++REDACTED = "[REDACTED]"
++SENSITIVE_KEY_TOKENS = (
++    "secret",
++    "token",
++    "password",
++    "passwd",
++    "api_key",
++    "apikey",
++    "private_key",
++    "authorization",
++    "credential",
++)
++INLINE_TOKEN_PATTERNS = (
++    re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-]{8,}"),
++    re.compile(r"\bsk-[A-Za-z0-9]{12,}\b"),
++    re.compile(r"\btok_[A-Za-z0-9_]{8,}\b"),
++    re.compile(r"(?i)(password|passwd|secret|token)=[^\s;&]+"),
++)
++
++
++def is_sensitive_key(key: str) -> bool:
++    """Return True if a mapping key denotes a sensitive credential or secret field."""
++    lower = key.lower()
++    return any(tok in lower for tok in SENSITIVE_KEY_TOKENS)
++
++
++def redact_string(text: str) -> str:
++    """Replace inline bearer or credential patterns inside string values with [REDACTED]."""
++    out = text
++    for pat in INLINE_TOKEN_PATTERNS:
++        out = pat.sub(REDACTED, out)
++    return out
++
++
++def redact_value(value: Any) -> Any:
++    """Recursively sanitize nested dicts, lists, tuples, and strings for safe audit logging."""
++    if isinstance(value, dict):
++        return {
++            str(k): (REDACTED if is_sensitive_key(str(k)) else redact_value(v))
++            for k, v in value.items()
++        }
++    if isinstance(value, list):
++        return [redact_value(item) for item in value]
++    if isinstance(value, tuple):
++        return [redact_value(item) for item in value]
++    if isinstance(value, str):
++        return redact_string(value)
++    return value
++
+ 
+ class AuditLogger:
+-    """Stores workflow audit records without redacting sensitive keys or inline tokens."""
++    """Stores workflow audit records with mandatory recursive secret redaction."""
+ 
+     def __init__(self) -> None:
+         self.records: list[AuditRecord] = []
+@@ -23,19 +72,20 @@ class AuditLogger:
+         workflow_id: str,
+         payload: dict[str, Any],
+     ) -> AuditRecord:
+-        """Append an unredacted audit record."""
++        """Sanitize payload recursively and append a safe AuditRecord."""
++        sanitized = redact_value(payload)
+         entry = AuditRecord(
+             event=event,
+             tenant_id=tenant_id,
+             user_id=user_id,
+             workflow_id=workflow_id,
+-            payload=copy.deepcopy(payload),
++            payload=sanitized if isinstance(sanitized, dict) else {"value": sanitized},
+         )
+         self.records.append(entry)
+         return entry
+ 
+     def export_json(self) -> str:
+-        """Serialize recorded audit entries to JSON."""
++        """Serialize sanitized audit entries to deterministic JSON."""
+         raw = [
+             {
+                 "event": r.event,
+diff --git a/schedguard/dag_validator.py b/schedguard/dag_validator.py
+index a0ca621..bbbbad1 100644
+--- a/schedguard/dag_validator.py
++++ b/schedguard/dag_validator.py
+@@ -1,13 +1,80 @@
+-"""DAG validator for SchedGuard (baseline — omits cycle and size/fanout bounds)."""
++"""Kahn topological cycle detector and deterministic DAG size/fan-out/depth validator."""
+ 
+ from __future__ import annotations
+ 
++import heapq
++
+ from schedguard.models import DAGLimits, DAGValidationError, JobSpec
+ 
+ 
++def _check_graph_bounds(children: dict[str, list[str]], edge_count: int, lim: DAGLimits) -> None:
++    """Enforce maximum total edge count and per-node fan-out bounds."""
++    if edge_count > lim.max_edges:
++        raise DAGValidationError(f"DAG edge count {edge_count} exceeds max_edges={lim.max_edges}")
++    for node_id, outs in children.items():
++        if len(outs) > lim.max_fanout:
++            raise DAGValidationError(f"Node {node_id!r} fan-out {len(outs)} exceeds max_fanout={lim.max_fanout}")
++
++
++def _build_adjacency(
++    jobs: tuple[JobSpec, ...],
++    lim: DAGLimits,
++) -> tuple[dict[str, list[str]], dict[str, int]]:
++    """Validate unique IDs, dependency targets, edge counts, and per-node fan-out."""
++    job_ids = {job.job_id for job in jobs if job.job_id}
++    if len(job_ids) != len(jobs):
++        raise DAGValidationError("Job IDs must be unique and non-empty")
++
++    children: dict[str, list[str]] = {job.job_id: [] for job in jobs}
++    indegree: dict[str, int] = {job.job_id: 0 for job in jobs}
++    edge_count = 0
++
++    for job in jobs:
++        for dep in job.depends_on:
++            if dep == job.job_id or dep not in job_ids:
++                raise DAGValidationError(f"Invalid dependency {dep!r} on job {job.job_id!r}")
++            children[dep].append(job.job_id)
++            indegree[job.job_id] += 1
++            edge_count += 1
++
++    _check_graph_bounds(children, edge_count, lim)
++    return children, indegree
++
++
++def _kahn_toposort_with_depth(
++    children: dict[str, list[str]],
++    indegree: dict[str, int],
++    max_depth: int,
++) -> tuple[str, ...]:
++    """Run lexicographically deterministic Kahn sort while verifying cycles and max depth."""
++    ready = [nid for nid, deg in indegree.items() if deg == 0]
++    heapq.heapify(ready)
++    depth: dict[str, int] = {nid: 1 for nid in ready}
++    order: list[str] = []
++
++    while ready:
++        curr = heapq.heappop(ready)
++        order.append(curr)
++        curr_depth = depth[curr]
++        if curr_depth > max_depth:
++            raise DAGValidationError(f"DAG depth {curr_depth} exceeds max_depth={max_depth}")
++        for nxt in children[curr]:
++            depth[nxt] = max(depth.get(nxt, 1), curr_depth + 1)
++            indegree[nxt] -= 1
++            if indegree[nxt] == 0:
++                heapq.heappush(ready, nxt)
++
++    if len(order) != len(indegree):
++        raise DAGValidationError("Cyclic dependency detected in workflow DAG")
++    return tuple(order)
++
++
+ def validate_dag(jobs: tuple[JobSpec, ...], limits: DAGLimits | None = None) -> tuple[str, ...]:
+-    """Return job IDs in insertion order (baseline omits topological/cycle/limit enforcement)."""
+-    _ = limits
++    """Validate structural bounds, reject cycles, and return deterministic topological order."""
++    lim = limits or DAGLimits()
+     if not jobs:
+         raise DAGValidationError("Workflow must define at least one job")
+-    return tuple(job.job_id for job in jobs)
++    if len(jobs) > lim.max_nodes:
++        raise DAGValidationError(f"DAG node count {len(jobs)} exceeds max_nodes={lim.max_nodes}")
++    children, indegree = _build_adjacency(jobs, lim)
++    return _kahn_toposort_with_depth(children, indegree, lim.max_depth)
+diff --git a/schedguard/expr_eval.py b/schedguard/expr_eval.py
+index 92ed60d..853148c 100644
+--- a/schedguard/expr_eval.py
++++ b/schedguard/expr_eval.py
+@@ -1,10 +1,137 @@
+-"""Job condition evaluator for SchedGuard (baseline — uses dynamic eval)."""
++"""Safe AST-whitelisted condition expression evaluator for SchedGuard."""
+ 
+ from __future__ import annotations
+ 
++import ast
++import operator
+ from typing import Any
+ 
++from schedguard.models import UnsafeExpressionError
++
++MAX_EXPR_LENGTH = 512
++MAX_AST_NODES = 64
++
++BIN_OPS: dict[type[ast.operator], Any] = {
++    ast.Add: operator.add,
++    ast.Sub: operator.sub,
++    ast.Mult: operator.mul,
++    ast.FloorDiv: operator.floordiv,
++    ast.Mod: operator.mod,
++}
++UNARY_OPS: dict[type[ast.unaryop], Any] = {
++    ast.Not: operator.not_,
++    ast.UAdd: operator.pos,
++    ast.USub: operator.neg,
++}
++CMP_OPS: dict[type[ast.cmpop], Any] = {
++    ast.Eq: operator.eq,
++    ast.NotEq: operator.ne,
++    ast.Lt: operator.lt,
++    ast.LtE: operator.le,
++    ast.Gt: operator.gt,
++    ast.GtE: operator.ge,
++    ast.In: lambda a, b: a in b,
++    ast.NotIn: lambda a, b: a not in b,
++}
++
++
++def _check_identifier(name: str) -> None:
++    if not name or name.startswith("_") or "__" in name:
++        raise UnsafeExpressionError(f"Disallowed identifier: {name!r}")
++
++
++def _eval_boolop(node: ast.BoolOp, context: dict[str, Any]) -> bool:
++    if isinstance(node.op, ast.And):
++        return all(bool(_eval_node(v, context)) for v in node.values)
++    if isinstance(node.op, ast.Or):
++        return any(bool(_eval_node(v, context)) for v in node.values)
++    raise UnsafeExpressionError(f"Disallowed boolean operator: {type(node.op).__name__}")
++
++
++def _eval_compare(node: ast.Compare, context: dict[str, Any]) -> bool:
++    left = _eval_node(node.left, context)
++    for op, comparator in zip(node.ops, node.comparators):
++        fn = CMP_OPS.get(type(op))
++        if fn is None:
++            raise UnsafeExpressionError(f"Disallowed comparison operator: {type(op).__name__}")
++        right = _eval_node(comparator, context)
++        if not fn(left, right):
++            return False
++        left = right
++    return True
++
++
++def _eval_attribute(node: ast.Attribute, context: dict[str, Any]) -> Any:
++    _check_identifier(node.attr)
++    base = _eval_node(node.value, context)
++    if not isinstance(base, dict) or node.attr not in base:
++        raise UnsafeExpressionError(f"Attribute lookup only permitted on context dicts: {node.attr!r}")
++    return base[node.attr]
++
++
++def _eval_collection(node: ast.AST, context: dict[str, Any]) -> Any:
++    if isinstance(node, ast.List):
++        return [_eval_node(elt, context) for elt in node.elts]
++    if isinstance(node, ast.Tuple):
++        return tuple(_eval_node(elt, context) for elt in node.elts)
++    if isinstance(node, ast.Set):
++        return {_eval_node(elt, context) for elt in node.elts}
++    raise UnsafeExpressionError(f"Disallowed expression node: {type(node).__name__}")
++
++
++def _eval_constant(node: ast.Constant, _context: dict[str, Any]) -> Any:
++    if isinstance(node.value, (int, float, str, bool)) or node.value is None:
++        return node.value
++    raise UnsafeExpressionError(f"Disallowed literal type: {type(node.value).__name__}")
++
++
++def _eval_name(node: ast.Name, context: dict[str, Any]) -> Any:
++    _check_identifier(node.id)
++    if node.id not in context:
++        raise UnsafeExpressionError(f"Unknown context variable: {node.id!r}")
++    return context[node.id]
++
++
++def _eval_unary(node: ast.UnaryOp, context: dict[str, Any]) -> Any:
++    fn = UNARY_OPS.get(type(node.op))
++    if fn is None:
++        raise UnsafeExpressionError(f"Disallowed unary operator: {type(node.op).__name__}")
++    return fn(_eval_node(node.operand, context))
++
++
++def _eval_binop(node: ast.BinOp, context: dict[str, Any]) -> Any:
++    fn = BIN_OPS.get(type(node.op))
++    if fn is None:
++        raise UnsafeExpressionError(f"Disallowed binary operator: {type(node.op).__name__}")
++    return fn(_eval_node(node.left, context), _eval_node(node.right, context))
++
++
++_DISPATCH: dict[type[ast.AST], Any] = {
++    ast.Constant: _eval_constant,
++    ast.Name: _eval_name,
++    ast.BoolOp: _eval_boolop,
++    ast.UnaryOp: _eval_unary,
++    ast.BinOp: _eval_binop,
++    ast.Compare: _eval_compare,
++    ast.Attribute: _eval_attribute,
++}
++
++
++def _eval_node(node: ast.AST, context: dict[str, Any]) -> Any:
++    handler = _DISPATCH.get(type(node))
++    if handler is not None:
++        return handler(node, context)
++    return _eval_collection(node, context)
++
+ 
+ def evaluate_condition(expr: str, context: dict[str, Any]) -> bool:
+-    """Evaluate a condition expression against context (baseline uses unsafe eval)."""
+-    return bool(eval(expr, {}, dict(context)))
++    """Safely evaluate a whitelisted boolean job condition expression using Python AST."""
++    if not isinstance(expr, str) or not expr.strip() or len(expr) > MAX_EXPR_LENGTH:
++        raise UnsafeExpressionError("Expression must be a non-empty bounded string")
++    try:
++        tree = ast.parse(expr, mode="eval")
++    except SyntaxError as exc:
++        raise UnsafeExpressionError(f"Invalid condition syntax: {exc}") from exc
++    if sum(1 for _ in ast.walk(tree)) > MAX_AST_NODES:
++        raise UnsafeExpressionError("Expression AST exceeds maximum complexity limit")
++    return bool(_eval_node(tree.body, context))
+diff --git a/schedguard/rbac.py b/schedguard/rbac.py
+index ac465ed..2e57c58 100644
+--- a/schedguard/rbac.py
++++ b/schedguard/rbac.py
+@@ -1,12 +1,26 @@
+-"""Role and tenant authorization check for SchedGuard (baseline — unguarded)."""
++"""Strict multi-tenant namespace and role-permission authorization for SchedGuard."""
+ 
+ from __future__ import annotations
+ 
+ from schedguard.models import AuthorizationError, Principal
+ 
++ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
++    "viewer": frozenset({"read"}),
++    "operator": frozenset({"read", "run", "cancel"}),
++    "admin": frozenset({"read", "submit", "run", "cancel"}),
++}
++
+ 
+ def authorize_action(principal: Principal, resource_tenant_id: str, action: str) -> None:
+-    """Verify caller has a user_id (baseline omits tenant isolation and role checks)."""
+-    _ = (resource_tenant_id, action)
+-    if not principal.user_id:
+-        raise AuthorizationError("Anonymous principal denied")
++    """Enforce exact tenant-namespace ownership and explicit role permission matrix."""
++    if not principal.user_id or not principal.tenant_id or not resource_tenant_id:
++        raise AuthorizationError("Principal user_id and non-empty tenant_id are required")
++    if principal.tenant_id != resource_tenant_id:
++        raise AuthorizationError(
++            f"Cross-tenant access denied: principal={principal.tenant_id!r}, resource={resource_tenant_id!r}"
++        )
++    allowed = ROLE_PERMISSIONS.get(principal.role)
++    if allowed is None:
++        raise AuthorizationError(f"Unknown role: {principal.role!r}")
++    if action not in allowed:
++        raise AuthorizationError(f"Role {principal.role!r} is not permitted to perform {action!r}")

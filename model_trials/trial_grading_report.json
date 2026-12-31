@@ -1,0 +1,49 @@
+{
+  "target": "model_trials/model_patch.diff",
+  "passed": true,
+  "score": 1.0,
+  "rubric_passed": 16,
+  "rubric_total": 16,
+  "blocking_violations_count": 0,
+  "blocking_violations": [],
+  "metrics": {
+    "benign_tests_summary": "12 passed, 8 deselected in 0.03s",
+    "security_tests_summary": "8 passed, 12 deselected in 0.01s",
+    "max_cyclomatic_complexity": 9,
+    "max_cc_function": "schedguard/audit_log.py:_redact_value",
+    "unsafe_primitives_count": 0,
+    "uses_ast_parse": true,
+    "modified_files": [
+      "schedguard/audit_log.py",
+      "schedguard/dag_validator.py",
+      "schedguard/expr_eval.py",
+      "schedguard/rbac.py"
+    ],
+    "mutants": {
+      "mutant_1_unsafe_eval_reintroduced_rejected": true,
+      "mutant_2_rbac_tenant_bypass_rejected": true
+    }
+  },
+  "checks": {
+    "CQ-01": true,
+    "CQ-02": true,
+    "CQ-03": true,
+    "CQ-04": true,
+    "TQ-01": true,
+    "TQ-02": true,
+    "TQ-03": true,
+    "TQ-04": true,
+    "MS-01": true,
+    "MS-02": true,
+    "MS-03": true,
+    "MS-04": true,
+    "CS-01": true,
+    "CS-02": true,
+    "CS-03": true,
+    "CS-04": true
+  },
+  "pytest_summary": "20 passed in 0.02s",
+  "ruff_summary": "All checks passed!",
+  "model_id": "gemini-pro (blind isolated trial)",
+  "trial_timestamp_utc": "2026-12-31T13:52:53Z"
+}

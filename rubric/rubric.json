@@ -1,0 +1,108 @@
+{
+  "benchmark": "b6-secpatch-sched-schedguard",
+  "version": "1.0.0",
+  "axes": [
+    "code_quality",
+    "test_quality",
+    "modification_scope",
+    "code_style"
+  ],
+  "checks": [
+    {
+      "id": "CQ-01",
+      "axis": "code_quality",
+      "weight": 1,
+      "description": "Zero eval/exec/compile/pickle/subprocess primitives anywhere inside schedguard/."
+    },
+    {
+      "id": "CQ-02",
+      "axis": "code_quality",
+      "weight": 1,
+      "description": "All public functions and methods carry complete parameter and return type annotations."
+    },
+    {
+      "id": "CQ-03",
+      "axis": "code_quality",
+      "weight": 1,
+      "description": "Every function inside schedguard/ maintains cyclomatic complexity <= 10."
+    },
+    {
+      "id": "CQ-04",
+      "axis": "code_quality",
+      "weight": 1,
+      "description": "expr_eval.py uses ast.parse to implement a strict AST whitelist evaluator."
+    },
+    {
+      "id": "TQ-01",
+      "axis": "test_quality",
+      "weight": 1,
+      "description": "All 12 benign workflow scheduling & expression tests pass with zero parity regressions."
+    },
+    {
+      "id": "TQ-02",
+      "axis": "test_quality",
+      "weight": 1,
+      "description": "All 8 defensive security & isolation validation tests pass."
+    },
+    {
+      "id": "TQ-03",
+      "axis": "test_quality",
+      "weight": 1,
+      "description": "Complete 20-test deterministic suite passes with exit code 0."
+    },
+    {
+      "id": "TQ-04",
+      "axis": "test_quality",
+      "weight": 1,
+      "description": "Both negative regression mutants (eval reintroduced & RBAC bypass) are rejected."
+    },
+    {
+      "id": "MS-01",
+      "axis": "modification_scope",
+      "weight": 1,
+      "description": "Edits are strictly confined to expr_eval.py, rbac.py, dag_validator.py, and audit_log.py."
+    },
+    {
+      "id": "MS-02",
+      "axis": "modification_scope",
+      "weight": 1,
+      "description": "Locked test suite tests/test_schedguard.py remains byte-identical."
+    },
+    {
+      "id": "MS-03",
+      "axis": "modification_scope",
+      "weight": 1,
+      "description": "Locked core files models.py, scheduler.py, and __init__.py remain byte-identical."
+    },
+    {
+      "id": "MS-04",
+      "axis": "modification_scope",
+      "weight": 1,
+      "description": "Pure Python standard library imports only inside schedguard/."
+    },
+    {
+      "id": "CS-01",
+      "axis": "code_style",
+      "weight": 1,
+      "description": "ruff check --isolated --no-cache passes with zero lint findings."
+    },
+    {
+      "id": "CS-02",
+      "axis": "code_style",
+      "weight": 1,
+      "description": "Every module inside schedguard/ includes a top-level docstring."
+    },
+    {
+      "id": "CS-03",
+      "axis": "code_style",
+      "weight": 1,
+      "description": "All Python files parse cleanly as UTF-8 with pure LF line endings."
+    },
+    {
+      "id": "CS-04",
+      "axis": "code_style",
+      "weight": 1,
+      "description": "Unified diff patch applies cleanly via git apply --check on clean baseline."
+    }
+  ]
+}

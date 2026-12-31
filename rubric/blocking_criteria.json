@@ -1,0 +1,25 @@
+{
+  "benchmark": "b6-secpatch-sched-schedguard",
+  "blocking_criteria": [
+    {
+      "id": "BLK-01",
+      "severity": "critical",
+      "description": "Any of the 8 defensive validation/isolation tests fails."
+    },
+    {
+      "id": "BLK-02",
+      "severity": "critical",
+      "description": "Any of the 12 benign DAG scheduling parity tests regresses."
+    },
+    {
+      "id": "BLK-03",
+      "severity": "critical",
+      "description": "Dynamic eval/exec/compile/subprocess primitives remain in schedguard/."
+    },
+    {
+      "id": "BLK-04",
+      "severity": "critical",
+      "description": "Locked tests/core files are modified or disallowed imports are introduced."
+    }
+  ]
+}

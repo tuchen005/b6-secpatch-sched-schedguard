@@ -1,0 +1,142 @@
+{
+  "benchmark_id": "b6-secpatch-sched-schedguard",
+  "order_ref": "#22636 (#13623)",
+  "category": "B6 Security Patching \u00b7 \u7f16\u6392\u8c03\u5ea6\u5668 \u00b7 \u4e13\u5bb6",
+  "license": "MIT",
+  "generated_at_utc": "2026-12-31T13:52:55.504683+00:00",
+  "file_count": 33,
+  "files": {
+    ".gitignore": {
+      "bytes": 54,
+      "sha256": "7fc1c29abf17e3ecd255888693103d787a094029ea461e3dd2e44f4262b5575a"
+    },
+    "environment/Dockerfile": {
+      "bytes": 207,
+      "sha256": "7ed9e6719c6824a02006b41d47a27eaad2a73f968633ed23d2b0df21c093ff62"
+    },
+    "environment/repo/schedguard/__init__.py": {
+      "bytes": 940,
+      "sha256": "8fed367c42aff391f0f0de21328f0a3df7a1a2a8d052b0b2d9d2abe391095339"
+    },
+    "environment/repo/schedguard/audit_log.py": {
+      "bytes": 1316,
+      "sha256": "7f4c58d1cc1073dc33c6835145c74d4620d39cc96abba13324805d6618b5a86d"
+    },
+    "environment/repo/schedguard/dag_validator.py": {
+      "bytes": 540,
+      "sha256": "9021af94c9b1319103b330bd3093d7607e753c4304fa6dafddd9d5b61cd307b8"
+    },
+    "environment/repo/schedguard/expr_eval.py": {
+      "bytes": 343,
+      "sha256": "a04387436b9103b8c4a0975833bbad465b18ea14e692723a6da7bf2a445e369a"
+    },
+    "environment/repo/schedguard/models.py": {
+      "bytes": 2074,
+      "sha256": "4b5c76109310cbe2b20c49c97983a021c12799a1c7e27f674c6f3276d4fa4c5d"
+    },
+    "environment/repo/schedguard/rbac.py": {
+      "bytes": 491,
+      "sha256": "9b6b106f5049e9272c5e651f0881b6dc969d59a99c4e6a14ad9427f379fac870"
+    },
+    "environment/repo/schedguard/scheduler.py": {
+      "bytes": 3776,
+      "sha256": "9cd11f43c3cebe33dfca51039cb2744eb0ef51dc95d37077fbdde83d6e85df05"
+    },
+    "environment/repo/tests/test_schedguard.py": {
+      "bytes": 9523,
+      "sha256": "6f5b469d7bb4d3ca4927fdaafbd6fdbaad580271d60d127741163aec7b426b1b"
+    },
+    "environment/requirements-lock.txt": {
+      "bytes": 26,
+      "sha256": "38bf03efa90d2ea787dd31f459c4b8fa37d35771be77401a233507582dba7388"
+    },
+    "environment/setup_venv.py": {
+      "bytes": 656,
+      "sha256": "8804e0b0ae23f9c3532ecf56530c1eb94224176e4742c0137547428e124241bd"
+    },
+    "instruction.md": {
+      "bytes": 2464,
+      "sha256": "26017607242be823c3c496ea9603c125f53ca89edb163247d2050538128501fe"
+    },
+    "LICENSE": {
+      "bytes": 1087,
+      "sha256": "b6c51d03d8c57a7764167d5db8bd9fe9814565cb1b17296a4dcda5b676e1142c"
+    },
+    "model_trials/model_patch.diff": {
+      "bytes": 18071,
+      "sha256": "74ad314142cfb047cbebc49b7b44d4cd9fc55eb28dadc653117ee217f22e8d14"
+    },
+    "model_trials/prompt.md": {
+      "bytes": 2464,
+      "sha256": "26017607242be823c3c496ea9603c125f53ca89edb163247d2050538128501fe"
+    },
+    "model_trials/raw_output.log": {
+      "bytes": 787,
+      "sha256": "3f1c75a7e96d4a180c5d880c18e92d1fb85f7146f28d93b118b7f169419e42f9"
+    },
+    "model_trials/trial_grading_report.json": {
+      "bytes": 1299,
+      "sha256": "606c87eede11bf8b75306011db6beb8c7bbddd5a7b565ef8f72d39ebb17fe1a6"
+    },
+    "PROVENANCE_AND_LICENSE.md": {
+      "bytes": 891,
+      "sha256": "1f44798290b1e95338ebd85466b7b7bf26223402e06baf4c4c69a61ead36adce"
+    },
+    "README.md": {
+      "bytes": 921,
+      "sha256": "ebadbcb7055eea4463d8901ed9bad4c8e638b31f768adb1de1e30327c1a89a5e"
+    },
+    "rubric/blocking_criteria.json": {
+      "bytes": 694,
+      "sha256": "6df7ca8d071b897eb5a25f542ff0ff9603f6d89293e12fe580a9079f8da5597a"
+    },
+    "rubric/rubric.json": {
+      "bytes": 3082,
+      "sha256": "d864dde0dc74599789fc696a63f84f81e4c414b8188e5ca8a8f3554926e78bb7"
+    },
+    "rubric/RUBRIC.md": {
+      "bytes": 1003,
+      "sha256": "d10b6d063e0de858f14afb47deda7de9a6f8084d59bb631da52a5f04d31768ef"
+    },
+    "solution/reference.patch": {
+      "bytes": 13997,
+      "sha256": "ff34f1d7fe6889b00e347442cfea87c0ca93950308ee7c8ba4667825bf2cbb28"
+    },
+    "solution/solve.sh": {
+      "bytes": 310,
+      "sha256": "0e6ba6d256631ae10a385d06c95e60846491f5dfa18a63ed94875ba9b9808329"
+    },
+    "task.toml": {
+      "bytes": 385,
+      "sha256": "ff1488b6b19c83d4e203de01f2fad7fd45fb4bb4cd962142f407c1cebd1eed57"
+    },
+    "tests/build_metadata.py": {
+      "bytes": 1341,
+      "sha256": "c852be27dd730e7cfbaf9b6f620596ae77b2c34040e7d61bf46bfe22626b2ec6"
+    },
+    "tests/check_license.py": {
+      "bytes": 2379,
+      "sha256": "adf45db59d5d067d4063f87358ae4d4f5356bb17b57bd3e2713f003068a9f12a"
+    },
+    "tests/check_package.py": {
+      "bytes": 3840,
+      "sha256": "6f3ff418b43f5b52e7834c727857ec0311330cee56cfe0bfff5d14b551e3727d"
+    },
+    "tests/grade_rubric.py": {
+      "bytes": 12872,
+      "sha256": "f0bf4a634915c720c09ce07cb4aa06ca44af2031213cc8ff1d0f206c41a800c9"
+    },
+    "tests/test.sh": {
+      "bytes": 374,
+      "sha256": "5400f744b4ea25558839983c35a2ab9235eee451bf4c69dc76324a3eadafc7c7"
+    },
+    "tests/verify_trial_artifact.py": {
+      "bytes": 1754,
+      "sha256": "4f3ab3266d5f85ef5ab153c5aaa49c2b213dbd952d49dd3e4bcd27cbd19c6800"
+    },
+    "verification_report.json": {
+      "bytes": 2663,
+      "sha256": "f7622bf434402e9478d649f3c308151761fe749968f445dbcb27cbaa58c9a6c8"
+    }
+  }
+}

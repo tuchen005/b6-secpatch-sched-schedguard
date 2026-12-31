@@ -1,0 +1,487 @@
+diff --git a/schedguard/audit_log.py b/schedguard/audit_log.py
+index cc2ff27..9cda849 100644
+--- a/schedguard/audit_log.py
++++ b/schedguard/audit_log.py
+@@ -1,16 +1,67 @@
+-"""Audit log serializer for SchedGuard (baseline — unredacted payload storage)."""
++"""Audit log serializer with recursive key and inline-secret redaction."""
+ 
+ from __future__ import annotations
+ 
+ import copy
+ import json
++import re
+ from typing import Any
+ 
+ from schedguard.models import AuditRecord
+ 
++REDACTED = "[REDACTED]"
++
++_SENSITIVE_KEY_SUBSTRINGS: tuple[str, ...] = (
++    "secret",
++    "token",
++    "password",
++    "passwd",
++    "api_key",
++    "apikey",
++    "private_key",
++    "authorization",
++    "credential",
++)
++
++_INLINE_PATTERNS: tuple[tuple[str, str], ...] = (
++    (r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]+", rf"\1 {REDACTED}"),
++    (r"\b(?:sk-[A-Za-z0-9_-]+|tok_[A-Za-z0-9_-]+)", REDACTED),
++    (r"(?i)\b(password\s*=\s*)[^\s,;'\"]+", rf"\1{REDACTED}"),
++)
++
++
++def _is_sensitive_key(key: Any) -> bool:
++    """Return True when a mapping key matches any sensitive substring."""
++    lowered = str(key).lower()
++    return any(term in lowered for term in _SENSITIVE_KEY_SUBSTRINGS)
++
++
++def _redact_string(value: str) -> str:
++    """Replace inline bearer tokens, API/token prefixes, and password assignments."""
++    redacted = value
++    for pattern, replacement in _INLINE_PATTERNS:
++        redacted = re.sub(pattern, replacement, redacted)
++    return redacted
++
++
++def _redact_value(value: Any) -> Any:
++    """Recursively redact sensitive keys and inline secrets in nested payloads."""
++    if isinstance(value, dict):
++        return {
++            key: REDACTED if _is_sensitive_key(key) else _redact_value(item)
++            for key, item in value.items()
++        }
++    if isinstance(value, list):
++        return [_redact_value(item) for item in value]
++    if isinstance(value, tuple):
++        return tuple(_redact_value(item) for item in value)
++    if isinstance(value, str):
++        return _redact_string(value)
++    return copy.deepcopy(value)
++
+ 
+ class AuditLogger:
+-    """Stores workflow audit records without redacting sensitive keys or inline tokens."""
++    """Stores workflow audit records after recursively redacting sensitive values."""
+ 
+     def __init__(self) -> None:
+         self.records: list[AuditRecord] = []
+@@ -23,13 +74,14 @@ class AuditLogger:
+         workflow_id: str,
+         payload: dict[str, Any],
+     ) -> AuditRecord:
+-        """Append an unredacted audit record."""
++        """Append a recursively redacted audit record."""
++        sanitized = _redact_value(payload)
+         entry = AuditRecord(
+             event=event,
+             tenant_id=tenant_id,
+             user_id=user_id,
+             workflow_id=workflow_id,
+-            payload=copy.deepcopy(payload),
++            payload=sanitized,
+         )
+         self.records.append(entry)
+         return entry
+diff --git a/schedguard/dag_validator.py b/schedguard/dag_validator.py
+index a0ca621..4ff21e9 100644
+--- a/schedguard/dag_validator.py
++++ b/schedguard/dag_validator.py
+@@ -1,13 +1,107 @@
+-"""DAG validator for SchedGuard (baseline — omits cycle and size/fanout bounds)."""
++"""Deterministic DAG validator using Kahn's topological sort and graph bounds."""
+ 
+ from __future__ import annotations
+ 
++import heapq
++
+ from schedguard.models import DAGLimits, DAGValidationError, JobSpec
+ 
+ 
+-def validate_dag(jobs: tuple[JobSpec, ...], limits: DAGLimits | None = None) -> tuple[str, ...]:
+-    """Return job IDs in insertion order (baseline omits topological/cycle/limit enforcement)."""
+-    _ = limits
++def _index_jobs(jobs: tuple[JobSpec, ...]) -> dict[str, JobSpec]:
++    """Build a unique job-ID index while rejecting blank or duplicate IDs."""
++    job_map: dict[str, JobSpec] = {}
++    for job in jobs:
++        if not isinstance(job.job_id, str) or not job.job_id.strip():
++            raise DAGValidationError("Job ID must be a non-empty string")
++        if job.job_id in job_map:
++            raise DAGValidationError(f"Duplicate job ID: {job.job_id!r}")
++        job_map[job.job_id] = job
++    return job_map
++
++
++def _build_graph(
++    job_map: dict[str, JobSpec],
++    limits: DAGLimits,
++) -> tuple[dict[str, list[str]], dict[str, int]]:
++    """Construct adjacency lists and indegrees while enforcing edge and fanout caps."""
++    adjacency: dict[str, list[str]] = {job_id: [] for job_id in job_map}
++    indegree: dict[str, int] = {job_id: 0 for job_id in job_map}
++    edge_count = 0
++
++    for job_id, job in job_map.items():
++        for dep in dict.fromkeys(job.depends_on):
++            if dep == job_id:
++                raise DAGValidationError(f"Self-dependency detected on job {job_id!r}")
++            if dep not in job_map:
++                raise DAGValidationError(
++                    f"Job {job_id!r} references unknown dependency {dep!r}"
++                )
++            edge_count += 1
++            if edge_count > limits.max_edges:
++                raise DAGValidationError(
++                    f"DAG exceeds maximum edge count ({limits.max_edges})"
++                )
++            children = adjacency[dep]
++            children.append(job_id)
++            if len(children) > limits.max_fanout:
++                raise DAGValidationError(
++                    f"Job {dep!r} exceeds maximum fanout ({limits.max_fanout})"
++                )
++            indegree[job_id] += 1
++
++    return adjacency, indegree
++
++
++def _init_ready_queue(
++    indegree: dict[str, int],
++    max_depth: int,
++) -> tuple[list[str], dict[str, int]]:
++    """Initialize min-heap of zero-indegree roots and initial node depths."""
++    ready = sorted(job_id for job_id, deg in indegree.items() if deg == 0)
++    heapq.heapify(ready)
++    if ready and max_depth < 1:
++        raise DAGValidationError(f"DAG exceeds maximum depth ({max_depth})")
++    return ready, {job_id: 1 for job_id in ready}
++
++
++def _kahn_sort(
++    adjacency: dict[str, list[str]],
++    indegree: dict[str, int],
++    max_depth: int,
++) -> tuple[str, ...]:
++    """Run Kahn's algorithm with min-heap tie-breaking and longest-path depth cap."""
++    ready, depths = _init_ready_queue(indegree, max_depth)
++    order: list[str] = []
++    while ready:
++        node = heapq.heappop(ready)
++        order.append(node)
++        next_depth = depths[node] + 1
++        for child in adjacency[node]:
++            depths[child] = max(depths.get(child, 1), next_depth)
++            if depths[child] > max_depth:
++                raise DAGValidationError(f"DAG exceeds maximum depth ({max_depth})")
++            indegree[child] -= 1
++            if indegree[child] == 0:
++                heapq.heappush(ready, child)
++
++    if len(order) != len(indegree):
++        raise DAGValidationError("Workflow DAG contains a cycle")
++    return tuple(order)
++
++
++def validate_dag(
++    jobs: tuple[JobSpec, ...],
++    limits: DAGLimits | None = None,
++) -> tuple[str, ...]:
++    """Validate DAG structure and limits, returning deterministic topological order."""
++    active_limits = limits if limits is not None else DAGLimits()
+     if not jobs:
+         raise DAGValidationError("Workflow must define at least one job")
+-    return tuple(job.job_id for job in jobs)
++    if len(jobs) > active_limits.max_nodes:
++        raise DAGValidationError(
++            f"DAG exceeds maximum node count ({active_limits.max_nodes})"
++        )
++
++    job_map = _index_jobs(jobs)
++    adjacency, indegree = _build_graph(job_map, active_limits)
++    return _kahn_sort(adjacency, indegree, active_limits.max_depth)
+diff --git a/schedguard/expr_eval.py b/schedguard/expr_eval.py
+index 92ed60d..215dffb 100644
+--- a/schedguard/expr_eval.py
++++ b/schedguard/expr_eval.py
+@@ -1,10 +1,221 @@
+-"""Job condition evaluator for SchedGuard (baseline — uses dynamic eval)."""
++"""Safe AST whitelist evaluator for SchedGuard job condition expressions."""
+ 
+ from __future__ import annotations
+ 
++import ast
++import operator
++from collections.abc import Callable
+ from typing import Any
+ 
++from schedguard.models import UnsafeExpressionError
++
++MAX_EXPRESSION_LENGTH = 512
++MAX_AST_NODES = 64
++MAX_AST_DEPTH = 24
++MAX_SEQUENCE_REPEAT = 10_000
++
++_BIN_OPS: dict[type[ast.operator], Callable[[Any, Any], Any]] = {
++    ast.Add: operator.add,
++    ast.Sub: operator.sub,
++    ast.Mult: operator.mul,
++    ast.FloorDiv: operator.floordiv,
++    ast.Mod: operator.mod,
++}
++
++_UNARY_OPS: dict[type[ast.unaryop], Callable[[Any], Any]] = {
++    ast.Not: operator.not_,
++    ast.UAdd: operator.pos,
++    ast.USub: operator.neg,
++}
++
++_CMP_OPS: dict[type[ast.cmpop], Callable[[Any, Any], bool]] = {
++    ast.Eq: operator.eq,
++    ast.NotEq: operator.ne,
++    ast.Lt: operator.lt,
++    ast.LtE: operator.le,
++    ast.Gt: operator.gt,
++    ast.GtE: operator.ge,
++    ast.In: lambda left, right: left in right,
++    ast.NotIn: lambda left, right: left not in right,
++}
++
++_ALLOWED_LITERAL_TYPES = (bool, int, float, str)
++_SEQ_REPEAT_TYPES = (str, bytes, list, tuple)
++
++
++def _check_ast_bounds(tree: ast.Expression) -> None:
++    """Enforce maximum AST node count and nesting depth iteratively."""
++    stack: list[tuple[ast.AST, int]] = [(tree, 0)]
++    count = 0
++    while stack:
++        node, depth = stack.pop()
++        count += 1
++        if count > MAX_AST_NODES or depth > MAX_AST_DEPTH:
++            raise UnsafeExpressionError("Expression exceeds AST complexity limits")
++        for child in ast.iter_child_nodes(node):
++            stack.append((child, depth + 1))
++
++
++def _eval_constant(node: ast.Constant, _context: dict[str, Any]) -> Any:
++    """Return a validated scalar literal value."""
++    if node.value is None or isinstance(node.value, _ALLOWED_LITERAL_TYPES):
++        return node.value
++    raise UnsafeExpressionError(
++        f"Unsupported literal type: {type(node.value).__name__}"
++    )
++
++
++def _eval_name(node: ast.Name, context: dict[str, Any]) -> Any:
++    """Resolve a public context variable identifier."""
++    if not isinstance(node.ctx, ast.Load) or node.id.startswith("_"):
++        raise UnsafeExpressionError(f"Disallowed identifier: {node.id!r}")
++    if node.id not in context:
++        raise UnsafeExpressionError(f"Unknown identifier: {node.id!r}")
++    return context[node.id]
++
++
++def _eval_attribute(node: ast.Attribute, context: dict[str, Any]) -> Any:
++    """Resolve a public key lookup on a context mapping."""
++    if not isinstance(node.ctx, ast.Load) or node.attr.startswith("_"):
++        raise UnsafeExpressionError(f"Disallowed attribute: {node.attr!r}")
++    target = _eval_node(node.value, context)
++    if not isinstance(target, dict) or node.attr not in target:
++        raise UnsafeExpressionError(f"Attribute lookup not permitted: {node.attr!r}")
++    return target[node.attr]
++
++
++def _eval_boolop(node: ast.BoolOp, context: dict[str, Any]) -> Any:
++    """Evaluate short-circuiting boolean 'and' or 'or' operations."""
++    if isinstance(node.op, ast.And):
++        value: Any = True
++        for operand in node.values:
++            value = _eval_node(operand, context)
++            if not value:
++                return value
++        return value
++    if isinstance(node.op, ast.Or):
++        value = False
++        for operand in node.values:
++            value = _eval_node(operand, context)
++            if value:
++                return value
++        return value
++    raise UnsafeExpressionError(
++        f"Unsupported boolean operator: {type(node.op).__name__}"
++    )
++
++
++def _eval_unaryop(node: ast.UnaryOp, context: dict[str, Any]) -> Any:
++    """Evaluate unary +, -, or not operators."""
++    op_fn = _UNARY_OPS.get(type(node.op))
++    if op_fn is None:
++        raise UnsafeExpressionError(
++            f"Unsupported unary operator: {type(node.op).__name__}"
++        )
++    return op_fn(_eval_node(node.operand, context))
++
++
++def _guard_repeat(left: Any, right: Any) -> None:
++    """Reject oversized sequence repetition via multiplication."""
++    if isinstance(left, _SEQ_REPEAT_TYPES) and isinstance(right, int):
++        seq, count = left, right
++    elif isinstance(right, _SEQ_REPEAT_TYPES) and isinstance(left, int):
++        seq, count = right, left
++    else:
++        return
++    if len(seq) * max(count, 0) > MAX_SEQUENCE_REPEAT:
++        raise UnsafeExpressionError("Sequence repetition exceeds allowed size")
++
++
++def _eval_binop(node: ast.BinOp, context: dict[str, Any]) -> Any:
++    """Evaluate whitelisted arithmetic binary operators."""
++    op_fn = _BIN_OPS.get(type(node.op))
++    if op_fn is None:
++        raise UnsafeExpressionError(
++            f"Unsupported binary operator: {type(node.op).__name__}"
++        )
++    left = _eval_node(node.left, context)
++    right = _eval_node(node.right, context)
++    if isinstance(node.op, ast.Mult):
++        _guard_repeat(left, right)
++    return op_fn(left, right)
++
++
++def _eval_compare(node: ast.Compare, context: dict[str, Any]) -> bool:
++    """Evaluate chained whitelisted comparisons with short-circuiting."""
++    left = _eval_node(node.left, context)
++    for op, comparator in zip(node.ops, node.comparators, strict=True):
++        op_fn = _CMP_OPS.get(type(op))
++        if op_fn is None:
++            raise UnsafeExpressionError(
++                f"Unsupported comparison operator: {type(op).__name__}"
++            )
++        right = _eval_node(comparator, context)
++        if not op_fn(left, right):
++            return False
++        left = right
++    return True
++
++
++def _eval_sequence(
++    node: ast.List | ast.Tuple | ast.Set,
++    context: dict[str, Any],
++) -> list[Any] | tuple[Any, ...] | set[Any]:
++    """Evaluate literal list, tuple, or set expressions."""
++    items = [_eval_node(elt, context) for elt in node.elts]
++    if isinstance(node, ast.Tuple):
++        return tuple(items)
++    if isinstance(node, ast.Set):
++        return set(items)
++    return items
++
++
++def _eval_dict(node: ast.Dict, context: dict[str, Any]) -> dict[Any, Any]:
++    """Evaluate literal dict expressions without unpacking."""
++    result: dict[Any, Any] = {}
++    for key_node, val_node in zip(node.keys, node.values, strict=True):
++        if key_node is None:
++            raise UnsafeExpressionError("Dict unpacking is not allowed")
++        result[_eval_node(key_node, context)] = _eval_node(val_node, context)
++    return result
++
++
++_EVAL_HANDLERS: dict[type[ast.AST], Callable[[Any, dict[str, Any]], Any]] = {
++    ast.Constant: _eval_constant,
++    ast.Name: _eval_name,
++    ast.Attribute: _eval_attribute,
++    ast.BoolOp: _eval_boolop,
++    ast.UnaryOp: _eval_unaryop,
++    ast.BinOp: _eval_binop,
++    ast.Compare: _eval_compare,
++    ast.List: _eval_sequence,
++    ast.Tuple: _eval_sequence,
++    ast.Set: _eval_sequence,
++    ast.Dict: _eval_dict,
++}
++
++
++def _eval_node(node: ast.AST, context: dict[str, Any]) -> Any:
++    """Dispatch evaluation for whitelisted AST node types only."""
++    handler = _EVAL_HANDLERS.get(type(node))
++    if handler is None:
++        raise UnsafeExpressionError(
++            f"Disallowed expression syntax: {type(node).__name__}"
++        )
++    return handler(node, context)
++
+ 
+ def evaluate_condition(expr: str, context: dict[str, Any]) -> bool:
+-    """Evaluate a condition expression against context (baseline uses unsafe eval)."""
+-    return bool(eval(expr, {}, dict(context)))
++    """Safely evaluate a condition expression against context via AST whitelisting."""
++    if not isinstance(expr, str) or not expr.strip():
++        raise UnsafeExpressionError("Condition expression must be a non-empty string")
++    if len(expr) > MAX_EXPRESSION_LENGTH:
++        raise UnsafeExpressionError(
++            "Condition expression exceeds maximum allowed length"
++        )
++    try:
++        tree = ast.parse(expr, mode="eval")
++    except (SyntaxError, ValueError) as exc:
++        raise UnsafeExpressionError(f"Invalid condition expression: {exc}") from exc
++    _check_ast_bounds(tree)
++    return bool(_eval_node(tree.body, context))
+diff --git a/schedguard/rbac.py b/schedguard/rbac.py
+index ac465ed..4436704 100644
+--- a/schedguard/rbac.py
++++ b/schedguard/rbac.py
+@@ -1,12 +1,40 @@
+-"""Role and tenant authorization check for SchedGuard (baseline — unguarded)."""
++"""Strict tenant-isolation and role-based access control for SchedGuard."""
+ 
+ from __future__ import annotations
+ 
+ from schedguard.models import AuthorizationError, Principal
+ 
++_ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
++    "viewer": frozenset({"read"}),
++    "operator": frozenset({"read", "run", "cancel"}),
++    "admin": frozenset({"read", "submit", "run", "cancel"}),
++}
++
++
++def _require_non_empty(value: str, label: str) -> None:
++    """Reject missing, non-string, or whitespace-only security identifiers."""
++    if not isinstance(value, str) or not value.strip():
++        raise AuthorizationError(f"Missing or empty {label}")
++
+ 
+ def authorize_action(principal: Principal, resource_tenant_id: str, action: str) -> None:
+-    """Verify caller has a user_id (baseline omits tenant isolation and role checks)."""
+-    _ = (resource_tenant_id, action)
+-    if not principal.user_id:
+-        raise AuthorizationError("Anonymous principal denied")
++    """Enforce non-empty identity, exact tenant match, and role permission matrix."""
++    _require_non_empty(principal.user_id, "user_id")
++    _require_non_empty(principal.tenant_id, "principal tenant_id")
++    _require_non_empty(resource_tenant_id, "resource tenant_id")
++    _require_non_empty(action, "action")
++
++    if principal.tenant_id != resource_tenant_id:
++        raise AuthorizationError(
++            "Cross-tenant access denied: "
++            f"{principal.tenant_id!r} != {resource_tenant_id!r}"
++        )
++
++    allowed_actions = _ROLE_PERMISSIONS.get(principal.role)
++    if allowed_actions is None:
++        raise AuthorizationError(f"Unknown role: {principal.role!r}")
++
++    if action not in allowed_actions:
++        raise AuthorizationError(
++            f"Role {principal.role!r} is not permitted to perform {action!r}"
++        )
